@@ -1,0 +1,1279 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sleep Posture Analyzer — Camera AI</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600&family=Space+Mono:wght@400;700&display=swap');
+
+:root {
+  --bg: #080d14;
+  --bg2: #0d1520;
+  --bg3: #111e2e;
+  --surface: #152030;
+  --surface2: #1a2840;
+  --accent: #00d4ff;
+  --accent2: #0099cc;
+  --green: #00e5a0;
+  --amber: #ffb800;
+  --red: #ff4d6a;
+  --purple: #9b7fff;
+  --text: #dde8f5;
+  --text2: #7a9bbf;
+  --text3: #3d5a7a;
+  --border: rgba(0,212,255,0.12);
+  --border2: rgba(0,212,255,0.06);
+  --r: 12px;
+  --r2: 8px;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: 'Sarabun', sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  min-height: 100vh;
+}
+
+/* scanline overlay */
+body::after {
+  content: '';
+  position: fixed; inset: 0;
+  background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.04) 2px, rgba(0,0,0,0.04) 4px);
+  pointer-events: none; z-index: 9999;
+}
+
+/* grid bg */
+body::before {
+  content: '';
+  position: fixed; inset: 0;
+  background-image:
+    linear-gradient(rgba(0,212,255,0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(0,212,255,0.025) 1px, transparent 1px);
+  background-size: 48px 48px;
+  pointer-events: none; z-index: 0;
+}
+
+.wrap { max-width: 1200px; margin: 0 auto; padding: 0 20px; position: relative; z-index: 1; }
+
+/* === HEADER === */
+header {
+  display: flex; align-items: center; gap: 14px;
+  padding: 20px 0 16px;
+  border-bottom: 1px solid var(--border2);
+  margin-bottom: 20px;
+}
+
+.logo {
+  width: 40px; height: 40px; border-radius: 10px;
+  background: linear-gradient(135deg, #00d4ff22, #00d4ff44);
+  border: 1px solid var(--border);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 20px; flex-shrink: 0;
+}
+
+header h1 {
+  font-family: 'Space Mono', monospace;
+  font-size: 15px; font-weight: 700;
+  color: var(--accent); letter-spacing: 1px;
+}
+
+header p { font-size: 12px; color: var(--text3); margin-top: 1px; }
+
+.status-pill {
+  margin-left: auto;
+  padding: 5px 14px;
+  border-radius: 20px;
+  font-family: 'Space Mono', monospace;
+  font-size: 11px;
+  border: 1px solid var(--border);
+  color: var(--text3);
+  background: var(--bg2);
+  transition: all 0.4s;
+  white-space: nowrap;
+}
+
+.status-pill.live {
+  color: var(--green);
+  border-color: rgba(0,229,160,0.3);
+  background: rgba(0,229,160,0.06);
+  animation: blink-border 2s ease-in-out infinite;
+}
+
+@keyframes blink-border {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(0,229,160,0); }
+  50% { box-shadow: 0 0 8px 0 rgba(0,229,160,0.25); }
+}
+
+/* === MAIN LAYOUT === */
+.main { display: grid; grid-template-columns: 1fr 360px; gap: 16px; margin-bottom: 16px; }
+
+/* === CAMERA PANEL === */
+.cam-panel {
+  background: var(--bg2);
+  border: 1px solid var(--border2);
+  border-radius: var(--r);
+  overflow: hidden;
+  position: relative;
+}
+
+.cam-header {
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border2);
+  display: flex; align-items: center; gap: 10px;
+}
+
+.cam-title {
+  font-family: 'Space Mono', monospace;
+  font-size: 11px; font-weight: 700;
+  color: var(--accent); text-transform: uppercase; letter-spacing: 0.8px;
+}
+
+.cam-body { position: relative; }
+
+/* VIDEO + CANVAS STACK */
+.video-wrap {
+  position: relative;
+  width: 100%;
+  background: #000;
+  min-height: 360px;
+  display: flex; align-items: center; justify-content: center;
+}
+
+#video {
+  width: 100%; display: block;
+  transform: scaleX(-1); /* mirror */
+  border-radius: 0;
+}
+
+#overlay {
+  position: absolute;
+  top: 0; left: 0;
+  width: 100%; height: 100%;
+  pointer-events: none;
+  transform: scaleX(-1);
+}
+
+/* HUD overlays on camera */
+.hud-tl {
+  position: absolute; top: 12px; left: 12px;
+  font-family: 'Space Mono', monospace; font-size: 10px;
+  color: rgba(0,212,255,0.6);
+  line-height: 1.8;
+  pointer-events: none;
+}
+
+.hud-tr {
+  position: absolute; top: 12px; right: 12px;
+  text-align: right;
+  font-family: 'Space Mono', monospace; font-size: 10px;
+  color: rgba(0,212,255,0.6);
+  line-height: 1.8;
+  pointer-events: none;
+}
+
+.hud-bb {
+  position: absolute; bottom: 0; left: 0; right: 0;
+  padding: 40px 16px 14px;
+  background: linear-gradient(transparent, rgba(8,13,20,0.85));
+  pointer-events: none;
+}
+
+/* POSTURE BADGE */
+.posture-badge {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 16px; border-radius: 20px;
+  font-family: 'Space Mono', monospace; font-size: 13px; font-weight: 700;
+  border: 1px solid rgba(255,255,255,0.1);
+  background: rgba(8,13,20,0.7);
+  backdrop-filter: blur(4px);
+  transition: all 0.4s;
+}
+
+.posture-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  transition: background 0.4s;
+}
+
+/* CONFIDENCE BAR */
+.conf-bar-wrap {
+  margin-top: 8px;
+  display: flex; align-items: center; gap: 8px;
+}
+
+.conf-label { font-size: 10px; color: rgba(0,212,255,0.5); font-family: 'Space Mono', monospace; }
+.conf-track {
+  flex: 1; height: 3px; background: rgba(255,255,255,0.08); border-radius: 2px; overflow: hidden;
+}
+.conf-fill {
+  height: 100%; background: var(--accent); border-radius: 2px;
+  transition: width 0.3s;
+}
+
+/* START SCREEN */
+#startScreen {
+  position: absolute; inset: 0;
+  background: var(--bg2);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 16px; z-index: 10;
+}
+
+#startScreen .big-icon { font-size: 48px; }
+#startScreen h2 { font-family: 'Space Mono', monospace; font-size: 16px; color: var(--accent); }
+#startScreen p { font-size: 13px; color: var(--text2); text-align: center; max-width: 320px; line-height: 1.7; }
+
+.btn-cam {
+  padding: 12px 32px;
+  background: var(--accent);
+  color: var(--bg);
+  border: none; border-radius: var(--r2);
+  font-family: 'Sarabun', sans-serif; font-size: 15px; font-weight: 700;
+  cursor: pointer; transition: all 0.2s;
+}
+.btn-cam:hover { background: var(--accent2); transform: translateY(-1px); }
+.btn-cam:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+/* LOADING BAR */
+#loadingBar {
+  display: none;
+  flex-direction: column; align-items: center; gap: 8px;
+  width: 100%;
+}
+
+.loading-track {
+  width: 220px; height: 3px; background: var(--border2); border-radius: 2px; overflow: hidden;
+}
+
+.loading-fill {
+  height: 100%; background: var(--accent); border-radius: 2px;
+  animation: loading-anim 2s ease-in-out infinite;
+}
+
+@keyframes loading-anim {
+  0% { width: 0%; margin-left: 0; }
+  50% { width: 60%; margin-left: 20%; }
+  100% { width: 0%; margin-left: 100%; }
+}
+
+.loading-text { font-family: 'Space Mono', monospace; font-size: 11px; color: var(--text3); }
+
+/* === RIGHT PANEL === */
+.right { display: flex; flex-direction: column; gap: 12px; }
+
+/* === INFO CARDS === */
+.info-card {
+  background: var(--surface);
+  border: 1px solid var(--border2);
+  border-radius: var(--r);
+  overflow: hidden;
+}
+
+.card-header {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border2);
+  display: flex; align-items: center; gap: 8px;
+}
+
+.card-title {
+  font-family: 'Space Mono', monospace;
+  font-size: 10px; font-weight: 700;
+  color: var(--accent); text-transform: uppercase; letter-spacing: 0.6px;
+}
+
+.card-body { padding: 14px; }
+
+/* CURRENT POSTURE DISPLAY */
+.posture-display {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px;
+  background: var(--bg2);
+  border-radius: var(--r2);
+  border: 1px solid var(--border2);
+  margin-bottom: 12px;
+}
+
+.posture-icon-big { font-size: 28px; flex-shrink: 0; }
+.posture-name { font-size: 16px; font-weight: 600; color: var(--text); }
+.posture-risk { font-size: 12px; margin-top: 2px; }
+
+/* RISK METER */
+.risk-meter { margin-bottom: 12px; }
+.risk-label-row { display: flex; justify-content: space-between; margin-bottom: 6px; }
+.risk-label { font-size: 11px; color: var(--text3); font-family: 'Space Mono', monospace; }
+.risk-val { font-size: 11px; font-family: 'Space Mono', monospace; }
+
+.risk-track {
+  height: 8px; border-radius: 4px; overflow: hidden;
+  background: linear-gradient(90deg, var(--green) 0%, var(--amber) 50%, var(--red) 100%);
+  position: relative;
+}
+
+.risk-needle {
+  position: absolute; top: -3px;
+  width: 14px; height: 14px; border-radius: 50%;
+  background: #fff; border: 2px solid var(--bg);
+  transition: left 0.5s cubic-bezier(0.4,0,0.2,1);
+  transform: translateX(-50%);
+  box-shadow: 0 0 8px rgba(255,255,255,0.3);
+}
+
+/* TIMER */
+.timer-box {
+  background: var(--bg2);
+  border: 1px solid var(--border2);
+  border-radius: var(--r2);
+  padding: 12px;
+  text-align: center;
+  margin-bottom: 12px;
+}
+
+.timer-num {
+  font-family: 'Space Mono', monospace;
+  font-size: 28px; font-weight: 700;
+  color: var(--accent); letter-spacing: 3px;
+}
+
+.timer-sub { font-size: 11px; color: var(--text3); margin-top: 2px; }
+
+/* POSTURE BREAKDOWN */
+.breakdown { display: flex; flex-direction: column; gap: 6px; }
+
+.breakdown-row {
+  display: flex; align-items: center; gap: 8px;
+}
+
+.breakdown-icon { font-size: 14px; width: 20px; text-align: center; }
+.breakdown-name { font-size: 12px; color: var(--text2); width: 72px; flex-shrink: 0; }
+.breakdown-track { flex: 1; height: 6px; background: var(--border2); border-radius: 3px; overflow: hidden; }
+.breakdown-fill { height: 100%; border-radius: 3px; transition: width 0.6s; }
+.breakdown-pct { font-family: 'Space Mono', monospace; font-size: 11px; color: var(--text3); width: 32px; text-align: right; }
+
+/* BOTTOM GRID */
+.bottom-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 16px; }
+
+/* SESSION LOG */
+.log-panel {
+  background: var(--surface);
+  border: 1px solid var(--border2);
+  border-radius: var(--r);
+  overflow: hidden;
+  margin-bottom: 20px;
+}
+
+.log-entries { max-height: 280px; overflow-y: auto; }
+.log-entries::-webkit-scrollbar { width: 4px; }
+.log-entries::-webkit-scrollbar-track { background: transparent; }
+.log-entries::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+.log-entry {
+  display: flex; align-items: center; gap: 12px;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--border2);
+  font-size: 12px;
+  transition: background 0.15s;
+}
+
+.log-entry:hover { background: var(--surface2); }
+.log-entry:last-child { border-bottom: none; }
+
+.log-time { font-family: 'Space Mono', monospace; font-size: 10px; color: var(--text3); width: 72px; flex-shrink: 0; }
+.log-posture { flex: 1; color: var(--text2); }
+.log-dur { font-family: 'Space Mono', monospace; font-size: 11px; color: var(--text3); width: 48px; text-align: right; }
+.log-risk-badge {
+  padding: 2px 8px; border-radius: 4px;
+  font-family: 'Space Mono', monospace; font-size: 10px;
+  flex-shrink: 0;
+}
+
+/* EXPORT ROW */
+.export-row { display: flex; gap: 8px; margin-bottom: 20px; }
+.btn-exp {
+  padding: 8px 16px;
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: var(--r2);
+  color: var(--text2); font-size: 12px; font-family: 'Sarabun', sans-serif;
+  cursor: pointer; transition: all 0.2s;
+}
+.btn-exp:hover { border-color: var(--accent); color: var(--accent); background: rgba(0,212,255,0.05); }
+.btn-exp.danger:hover { border-color: var(--red); color: var(--red); background: rgba(255,77,106,0.05); }
+
+/* METRIC CARDS */
+.metric-mini {
+  background: var(--surface);
+  border: 1px solid var(--border2);
+  border-radius: var(--r);
+  padding: 14px;
+  position: relative; overflow: hidden;
+}
+
+.metric-mini::after {
+  content: '';
+  position: absolute; top: 0; left: 0; right: 0; height: 2px;
+  background: var(--line-color, var(--accent));
+}
+
+.mm-label { font-size: 10px; color: var(--text3); text-transform: uppercase; letter-spacing: 0.8px; font-family: 'Space Mono', monospace; margin-bottom: 6px; }
+.mm-val { font-family: 'Space Mono', monospace; font-size: 22px; font-weight: 700; color: var(--text); }
+.mm-sub { font-size: 11px; color: var(--text3); margin-top: 2px; }
+
+/* EMPTY LOG */
+.empty-log { text-align: center; padding: 32px; color: var(--text3); font-size: 13px; }
+.empty-log .ei { font-size: 28px; margin-bottom: 8px; }
+
+/* REC INDICATOR */
+.rec-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: var(--red);
+  display: inline-block;
+  animation: pulse-rec 1.2s ease-in-out infinite;
+}
+
+@keyframes pulse-rec {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+
+@media (max-width: 900px) {
+  .main { grid-template-columns: 1fr; }
+  .bottom-grid { grid-template-columns: 1fr 1fr; }
+}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+
+<!-- HEADER -->
+<header>
+  <div class="logo">🌙</div>
+  <div>
+    <h1>SLEEP POSTURE · CAMERA AI</h1>
+    <p>ตรวจจับท่านอนด้วย MediaPipe Pose · วิเคราะห์ความเสี่ยงนอนกรน</p>
+  </div>
+  <div class="status-pill" id="statusPill">● STANDBY</div>
+</header>
+
+<!-- MAIN GRID -->
+<div class="main">
+
+  <!-- CAMERA PANEL -->
+  <div class="cam-panel">
+    <div class="cam-header">
+      <span style="font-size:14px">📡</span>
+      <span class="cam-title">Camera Feed · Pose Detection</span>
+      <span style="margin-left:auto; font-size:10px; color:var(--text3); font-family:'Space Mono',monospace" id="fpsLabel">—</span>
+    </div>
+    <div class="cam-body">
+      <div class="video-wrap">
+        <!-- START SCREEN -->
+        <div id="startScreen">
+          <div class="big-icon">📷</div>
+          <h2>เปิดกล้อง</h2>
+          <p>ระบบใช้ MediaPipe Pose วิเคราะห์ตำแหน่งข้อต่อร่างกายเพื่อตรวจจับท่านอนแบบ real-time<br>กล้องจะถูกใช้เฉพาะในอุปกรณ์ของคุณ ไม่มีการส่งข้อมูลออก</p>
+          <button class="btn-cam" id="btnOpenCam" onclick="initCamera()">▶ เปิดกล้องและเริ่มตรวจจับ</button>
+          <div id="loadingBar">
+            <div class="loading-track"><div class="loading-fill"></div></div>
+            <div class="loading-text" id="loadingText">กำลังโหลด MediaPipe...</div>
+          </div>
+        </div>
+
+        <video id="video" autoplay playsinline muted></video>
+        <canvas id="overlay"></canvas>
+
+        <!-- HUD -->
+        <div class="hud-tl" id="hudTL" style="display:none">
+          <div id="hudDate">—</div>
+          <div id="hudConf">CONF: —</div>
+        </div>
+        <div class="hud-tr" id="hudTR" style="display:none">
+          <div><span class="rec-dot"></span> REC</div>
+          <div id="hudTimer2">00:00:00</div>
+        </div>
+        <div class="hud-bb" id="hudBB" style="display:none">
+          <div class="posture-badge" id="postureBadge">
+            <div class="posture-dot" id="postureDot" style="background:var(--text3)"></div>
+            <span id="badgeText">กำลังวิเคราะห์...</span>
+          </div>
+          <div class="conf-bar-wrap">
+            <span class="conf-label">ความมั่นใจ</span>
+            <div class="conf-track"><div class="conf-fill" id="confFill" style="width:0%"></div></div>
+            <span class="conf-label" id="confPct">0%</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- STOP BTN -->
+      <div style="padding:12px; display:flex; gap:8px; border-top:1px solid var(--border2)" id="camControls" style="display:none">
+        <button class="btn-exp" id="btnStop" onclick="stopCamera()" style="display:none; flex:1; color:var(--red); border-color:rgba(255,77,106,0.3)">■ หยุดกล้อง</button>
+        <button class="btn-exp" id="btnPause" onclick="togglePause()" style="display:none; flex:1">⏸ หยุดชั่วคราว</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT PANEL -->
+  <div class="right">
+
+    <!-- CURRENT POSTURE -->
+    <div class="info-card">
+      <div class="card-header">
+        <span style="font-size:12px">🧍</span>
+        <span class="card-title">ท่านอนปัจจุบัน</span>
+      </div>
+      <div class="card-body">
+        <div class="posture-display" id="postureDisplay">
+          <div class="posture-icon-big" id="postureIconBig">😴</div>
+          <div>
+            <div class="posture-name" id="postureNameBig">รอเริ่มต้น</div>
+            <div class="posture-risk" id="postureRiskText" style="color:var(--text3)">เปิดกล้องเพื่อเริ่มตรวจจับ</div>
+          </div>
+        </div>
+
+        <!-- RISK METER -->
+        <div class="risk-meter">
+          <div class="risk-label-row">
+            <span class="risk-label">ความเสี่ยงนอนกรน</span>
+            <span class="risk-val" id="riskPctLabel" style="color:var(--green)">ต่ำ</span>
+          </div>
+          <div class="risk-track">
+            <div class="risk-needle" id="riskNeedle" style="left:15%"></div>
+          </div>
+        </div>
+
+        <!-- SESSION TIMER -->
+        <div class="timer-box">
+          <div class="timer-num" id="timerDisplay">00:00:00</div>
+          <div class="timer-sub">เวลาในท่าปัจจุบัน</div>
+        </div>
+
+        <!-- BREAKDOWN BARS -->
+        <div class="breakdown" id="breakdownBars">
+          <div class="breakdown-row">
+            <span class="breakdown-icon">🔵</span>
+            <span class="breakdown-name">หงาย</span>
+            <div class="breakdown-track"><div class="breakdown-fill" id="bar-back" style="width:0%; background:#38bdf8"></div></div>
+            <span class="breakdown-pct" id="bpct-back">0%</span>
+          </div>
+          <div class="breakdown-row">
+            <span class="breakdown-icon">🟢</span>
+            <span class="breakdown-name">ตะแคงขวา</span>
+            <div class="breakdown-track"><div class="breakdown-fill" id="bar-right" style="width:0%; background:#00e5a0"></div></div>
+            <span class="breakdown-pct" id="bpct-right">0%</span>
+          </div>
+          <div class="breakdown-row">
+            <span class="breakdown-icon">🟢</span>
+            <span class="breakdown-name">ตะแคงซ้าย</span>
+            <div class="breakdown-track"><div class="breakdown-fill" id="bar-left" style="width:0%; background:#00e5a0"></div></div>
+            <span class="breakdown-pct" id="bpct-left">0%</span>
+          </div>
+          <div class="breakdown-row">
+            <span class="breakdown-icon">🔴</span>
+            <span class="breakdown-name">คว่ำ</span>
+            <div class="breakdown-track"><div class="breakdown-fill" id="bar-prone" style="width:0%; background:#ff4d6a"></div></div>
+            <span class="breakdown-pct" id="bpct-prone">0%</span>
+          </div>
+          <div class="breakdown-row">
+            <span class="breakdown-icon">❓</span>
+            <span class="breakdown-name">ไม่ชัดเจน</span>
+            <div class="breakdown-track"><div class="breakdown-fill" id="bar-unknown" style="width:0%; background:#3d5a7a"></div></div>
+            <span class="breakdown-pct" id="bpct-unknown">0%</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SUMMARY MINI METRICS -->
+    <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px">
+      <div class="metric-mini" style="--line-color: var(--accent)">
+        <div class="mm-label">เวลารวม</div>
+        <div class="mm-val" id="mmTotal">0m</div>
+        <div class="mm-sub">session นี้</div>
+      </div>
+      <div class="metric-mini" style="--line-color: var(--green)">
+        <div class="mm-label">ท่าดี</div>
+        <div class="mm-val" id="mmGood" style="color:var(--green)">0%</div>
+        <div class="mm-sub">ตะแคงข้าง</div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- SESSION LOG -->
+<div class="log-panel">
+  <div class="card-header" style="padding:12px 16px">
+    <span style="font-size:12px">📋</span>
+    <span class="card-title">ประวัติการนอน (ทุก session)</span>
+    <span style="margin-left:auto; font-size:11px; color:var(--text3); font-family:'Space Mono',monospace" id="logCount">0 รายการ</span>
+  </div>
+  <div class="log-entries" id="logEntries">
+    <div class="empty-log"><div class="ei">🌙</div>ยังไม่มีข้อมูล</div>
+  </div>
+</div>
+
+<!-- EXPORT -->
+<div class="export-row">
+  <button class="btn-exp" onclick="exportCSV()">⬇ Export CSV</button>
+  <button class="btn-exp" onclick="exportJSON()">⬇ Export JSON</button>
+  <button class="btn-exp danger" onclick="clearAll()">🗑 ล้างข้อมูล</button>
+</div>
+
+</div><!-- /wrap -->
+
+<!-- MediaPipe via CDN -->
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+
+<script>
+// ============================================================
+// CONFIG & DATA
+// ============================================================
+const POSTURE_CFG = {
+  back:    { label: 'นอนหงาย',   icon: '🔵', risk: 2, riskPct: 75, riskNeedle: '75%',  color: '#38bdf8', riskColor: '#ff4d6a' },
+  right:   { label: 'ตะแคงขวา', icon: '🟢', risk: 0, riskPct: 15, riskNeedle: '15%',  color: '#00e5a0', riskColor: '#00e5a0' },
+  left:    { label: 'ตะแคงซ้าย',icon: '🟢', risk: 0, riskPct: 15, riskNeedle: '15%',  color: '#00e5a0', riskColor: '#00e5a0' },
+  prone:   { label: 'นอนคว่ำ',   icon: '🔴', risk: 1, riskPct: 45, riskNeedle: '45%',  color: '#ff4d6a', riskColor: '#ffb800' },
+  unknown: { label: 'ไม่ชัดเจน', icon: '❓', risk: -1, riskPct: 30, riskNeedle: '30%', color: '#3d5a7a', riskColor: '#3d5a7a' }
+};
+
+const STORAGE_KEY = 'sleep_cam_v2';
+
+let state = {
+  isRunning: false,
+  isPaused: false,
+  currentPosture: 'unknown',
+  postureStart: null,
+  sessionStart: null,
+  totalSeconds: 0,
+  postureSecs: { back: 0, right: 0, left: 0, prone: 0, unknown: 0 },
+  timerInterval: null,
+  confidence: 0,
+  fps: 0,
+  fpsFrames: 0,
+  fpsLast: Date.now(),
+  log: [],
+  // posture change log entries for current session
+  sessionChanges: [],
+  lastPosture: null,
+  lastPostureStart: null
+};
+
+// Load persisted log
+function loadData() {
+  try {
+    const r = localStorage.getItem(STORAGE_KEY);
+    if (r) state.log = JSON.parse(r).log || [];
+  } catch(e) { state.log = []; }
+}
+
+function saveData() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ log: state.log })); } catch(e) {}
+}
+
+// ============================================================
+// POSE DETECTION LOGIC
+// ============================================================
+/*
+  Uses MediaPipe Pose landmarks (33 points, normalized 0-1)
+  Key landmarks:
+    11 = left shoulder, 12 = right shoulder
+    23 = left hip, 24 = right hip
+    25 = left knee, 26 = right knee
+    27 = left ankle, 28 = right ankle
+    0  = nose, 7 = left ear, 8 = right ear
+
+  Posture classification strategy (camera placed to side of bed, top/overhead angle):
+  
+  APPROACH: We detect based on shoulder & hip visibility and relative positions.
+  
+  - BACK (หงาย): Both shoulders visible and roughly equal z/depth. 
+    Both ears roughly visible. Shoulder width >> depth.
+    
+  - SIDE RIGHT (ตะแคงขวา): Right shoulder significantly lower/closer than left.
+    Right ear more visible. Body appears narrow (shoulder-to-shoulder distance small).
+    
+  - SIDE LEFT (ตะแคงซ้าย): Left shoulder significantly lower/closer than left.
+    
+  - PRONE (คว่ำ): Similar to back but nose/ears not clearly visible OR 
+    body orientation inverted.
+
+  Since camera placement varies, we use a heuristic based on:
+  1. Visibility scores of landmarks
+  2. Y-coordinate differences (when camera is overhead, side sleeping = larger Y spread)
+  3. X-coordinate spread of shoulders (back/prone = wide, side = narrow)
+  4. Nose visibility vs ear visibility
+*/
+
+function classifyPosture(landmarks) {
+  const lm = landmarks;
+  if (!lm || lm.length < 29) return { posture: 'unknown', confidence: 0 };
+
+  const nose     = lm[0];
+  const lEar     = lm[7];
+  const rEar     = lm[8];
+  const lShoulder = lm[11];
+  const rShoulder = lm[12];
+  const lHip     = lm[23];
+  const rHip     = lm[24];
+  const lKnee    = lm[25];
+  const rKnee    = lm[26];
+
+  // Visibility thresholds
+  const vis = (lm) => lm.visibility || 0;
+
+  const lShVis = vis(lShoulder);
+  const rShVis = vis(rShoulder);
+  const lHipVis = vis(lHip);
+  const rHipVis = vis(rHip);
+  const noseVis = vis(nose);
+  const lEarVis = vis(lEar);
+  const rEarVis = vis(rEar);
+
+  const bothShoulders = lShVis > 0.5 && rShVis > 0.5;
+  const bothHips = lHipVis > 0.5 && rHipVis > 0.5;
+
+  if (!bothShoulders && !bothHips) return { posture: 'unknown', confidence: 0.2 };
+
+  // Horizontal spread of shoulders (x-axis in camera frame)
+  const shDeltaX = Math.abs(lShoulder.x - rShoulder.x);
+  const shDeltaY = Math.abs(lShoulder.y - rShoulder.y);
+  const hipDeltaX = Math.abs(lHip.x - rHip.x);
+  const hipDeltaY = Math.abs(lHip.y - rHip.y);
+
+  // Combined x spread
+  const xSpread = (shDeltaX + hipDeltaX) / 2;
+  // Combined y diff (tilt)
+  const yTilt = (shDeltaY + hipDeltaY) / 2;
+
+  // Nose vs ear positions
+  const faceVisible = noseVis > 0.5;
+  const leftEarDominant = lEarVis > rEarVis + 0.2;
+  const rightEarDominant = rEarVis > lEarVis + 0.2;
+
+  // Which shoulder is higher on screen (lower y = higher on screen)
+  const leftShoulderHigher = lShoulder.y < rShoulder.y - 0.05;
+  const rightShoulderHigher = rShoulder.y < lShoulder.y - 0.05;
+
+  // ---- CLASSIFICATION ----
+  // PRONE: face down → nose not visible, ears barely visible, wide x spread
+  if (noseVis < 0.3 && lEarVis < 0.4 && rEarVis < 0.4 && xSpread > 0.25) {
+    return { posture: 'prone', confidence: 0.65 + xSpread * 0.3 };
+  }
+
+  // SIDE: narrow x spread, significant y tilt, one ear dominant
+  if (xSpread < 0.2 && yTilt > 0.05) {
+    // Side left (camera sees left side → right ear visible, right shoulder higher)
+    if (rightEarDominant || rightShoulderHigher) {
+      const conf = 0.6 + (1 - xSpread) * 0.2 + yTilt * 0.3;
+      return { posture: 'left', confidence: Math.min(conf, 0.97) };
+    }
+    // Side right
+    if (leftEarDominant || leftShoulderHigher) {
+      const conf = 0.6 + (1 - xSpread) * 0.2 + yTilt * 0.3;
+      return { posture: 'right', confidence: Math.min(conf, 0.97) };
+    }
+    // Narrow but can't tell side
+    return { posture: xSpread < 0.12 ? 'right' : 'unknown', confidence: 0.45 };
+  }
+
+  // BACK: wide x spread, both shoulders/hips visible, face up
+  if (xSpread > 0.2 && faceVisible && bothShoulders) {
+    const conf = 0.65 + xSpread * 0.25 + noseVis * 0.1;
+    return { posture: 'back', confidence: Math.min(conf, 0.95) };
+  }
+
+  // Fallback: wide spread = back/prone (nose decides)
+  if (xSpread > 0.18) {
+    return { posture: faceVisible ? 'back' : 'prone', confidence: 0.5 };
+  }
+
+  return { posture: 'unknown', confidence: 0.25 };
+}
+
+// Smoothing: keep last N classifications, majority vote
+const SMOOTH_WINDOW = 8;
+let recentClassifications = [];
+
+function smoothedClassify(landmarks) {
+  const result = classifyPosture(landmarks);
+  recentClassifications.push(result);
+  if (recentClassifications.length > SMOOTH_WINDOW) recentClassifications.shift();
+
+  // Weighted vote by confidence
+  const votes = {};
+  recentClassifications.forEach(r => {
+    votes[r.posture] = (votes[r.posture] || 0) + r.confidence;
+  });
+
+  let best = 'unknown', bestScore = 0;
+  Object.entries(votes).forEach(([k, v]) => {
+    if (v > bestScore) { best = k; bestScore = v; }
+  });
+
+  const avgConf = recentClassifications.reduce((s, r) => s + r.confidence, 0) / recentClassifications.length;
+
+  return { posture: best, confidence: Math.min(avgConf, 0.98) };
+}
+
+// ============================================================
+// DRAWING
+// ============================================================
+const CONNECTIONS = [
+  [11,12],[11,13],[13,15],[12,14],[14,16], // arms
+  [11,23],[12,24],[23,24],                 // torso
+  [23,25],[25,27],[24,26],[26,28]          // legs
+];
+
+function drawSkeleton(ctx, landmarks, w, h) {
+  if (!landmarks) return;
+
+  const lm = landmarks;
+
+  // Draw connections
+  ctx.lineWidth = 2.5;
+  CONNECTIONS.forEach(([i, j]) => {
+    const a = lm[i], b = lm[j];
+    if (!a || !b) return;
+    const visA = a.visibility || 0;
+    const visB = b.visibility || 0;
+    if (visA < 0.3 || visB < 0.3) return;
+
+    const alpha = Math.min(visA, visB);
+    ctx.strokeStyle = `rgba(0,212,255,${alpha * 0.7})`;
+    ctx.beginPath();
+    ctx.moveTo(a.x * w, a.y * h);
+    ctx.lineTo(b.x * w, b.y * h);
+    ctx.stroke();
+  });
+
+  // Draw joints
+  const KEY_JOINTS = [0, 7, 8, 11, 12, 23, 24, 25, 26, 27, 28];
+  KEY_JOINTS.forEach(i => {
+    const lmk = lm[i];
+    if (!lmk || (lmk.visibility || 0) < 0.4) return;
+    const alpha = lmk.visibility;
+    ctx.beginPath();
+    ctx.arc(lmk.x * w, lmk.y * h, i === 0 ? 5 : 4, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(0,229,160,${alpha * 0.9})`;
+    ctx.fill();
+    ctx.strokeStyle = `rgba(0,212,255,${alpha * 0.5})`;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  });
+
+  // Center of mass indicator
+  const sh1 = lm[11], sh2 = lm[12], h1 = lm[23], h2 = lm[24];
+  if (sh1 && sh2 && h1 && h2) {
+    const cx = ((sh1.x + sh2.x + h1.x + h2.x) / 4) * w;
+    const cy = ((sh1.y + sh2.y + h1.y + h2.y) / 4) * h;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 7, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255,184,0,0.4)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255,184,0,0.8)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+}
+
+// Corner bracket decorations
+function drawHUD(ctx, w, h, posture, conf) {
+  const size = 20, thick = 2;
+  const col = (POSTURE_CFG[posture] || POSTURE_CFG.unknown).color;
+
+  ctx.strokeStyle = col;
+  ctx.lineWidth = thick;
+
+  const corners = [
+    [0, 0, 1, 1], [w, 0, -1, 1], [0, h, 1, -1], [w, h, -1, -1]
+  ];
+
+  corners.forEach(([x, y, dx, dy]) => {
+    ctx.beginPath();
+    ctx.moveTo(x + dx * size, y);
+    ctx.lineTo(x, y);
+    ctx.lineTo(x, y + dy * size);
+    ctx.stroke();
+  });
+
+  // Scan line effect
+  const scanY = ((Date.now() % 3000) / 3000) * h;
+  const grad = ctx.createLinearGradient(0, scanY - 40, 0, scanY + 10);
+  grad.addColorStop(0, 'rgba(0,212,255,0)');
+  grad.addColorStop(0.7, `rgba(0,212,255,0.03)`);
+  grad.addColorStop(1, `rgba(0,212,255,0.08)`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, scanY - 40, w, 50);
+}
+
+// ============================================================
+// CAMERA INIT
+// ============================================================
+let poseModel = null;
+let cameraStream = null;
+let animFrame = null;
+let lastLandmarks = null;
+
+async function initCamera() {
+  const btn = document.getElementById('btnOpenCam');
+  const loadBar = document.getElementById('loadingBar');
+  const loadText = document.getElementById('loadingText');
+  btn.disabled = true;
+  loadBar.style.display = 'flex';
+  loadText.textContent = 'กำลังโหลด MediaPipe Pose...';
+
+  try {
+    // 1. Init MediaPipe Pose
+    poseModel = new Pose({
+      locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/pose/${file}`
+    });
+
+    poseModel.setOptions({
+      modelComplexity: 1,
+      smoothLandmarks: true,
+      enableSegmentation: false,
+      smoothSegmentation: false,
+      minDetectionConfidence: 0.5,
+      minTrackingConfidence: 0.5
+    });
+
+    poseModel.onResults(onPoseResults);
+
+    loadText.textContent = 'กำลังเปิดกล้อง...';
+
+    // 2. Get camera
+    cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }
+    });
+
+    const video = document.getElementById('video');
+    video.srcObject = cameraStream;
+    await new Promise(res => { video.onloadedmetadata = () => { video.play(); res(); }; });
+
+    // 3. Setup canvas
+    const overlay = document.getElementById('overlay');
+    overlay.width = video.videoWidth || 1280;
+    overlay.height = video.videoHeight || 720;
+
+    loadText.textContent = 'กำลังเริ่มการวิเคราะห์...';
+
+    // 4. Hide start screen, show HUD
+    document.getElementById('startScreen').style.display = 'none';
+    document.getElementById('hudTL').style.display = 'block';
+    document.getElementById('hudTR').style.display = 'block';
+    document.getElementById('hudBB').style.display = 'block';
+    document.getElementById('btnStop').style.display = 'block';
+    document.getElementById('btnPause').style.display = 'block';
+
+    // 5. Start
+    state.isRunning = true;
+    state.sessionStart = Date.now();
+    state.postureStart = Date.now();
+    state.lastPostureStart = Date.now();
+
+    document.getElementById('statusPill').textContent = '● LIVE';
+    document.getElementById('statusPill').className = 'status-pill live';
+
+    state.timerInterval = setInterval(onTick, 1000);
+
+    // 6. Start processing loop
+    runLoop(video);
+
+  } catch(err) {
+    loadBar.style.display = 'none';
+    btn.disabled = false;
+    loadText.textContent = '';
+    const msg = err.name === 'NotAllowedError' ? 'ไม่ได้รับอนุญาตเข้าถึงกล้อง กรุณาอนุญาตในเบราว์เซอร์' :
+                err.name === 'NotFoundError' ? 'ไม่พบกล้อง' :
+                'เกิดข้อผิดพลาด: ' + err.message;
+    alert(msg);
+  }
+}
+
+async function runLoop(video) {
+  if (!state.isRunning) return;
+  if (!state.isPaused) {
+    await poseModel.send({ image: video });
+  }
+  animFrame = requestAnimationFrame(() => runLoop(video));
+}
+
+function onPoseResults(results) {
+  const overlay = document.getElementById('overlay');
+  const ctx = overlay.getContext('2d');
+  const w = overlay.width;
+  const h = overlay.height;
+
+  // FPS calc
+  state.fpsFrames++;
+  const now = Date.now();
+  if (now - state.fpsLast >= 1000) {
+    state.fps = state.fpsFrames;
+    state.fpsFrames = 0;
+    state.fpsLast = now;
+    document.getElementById('fpsLabel').textContent = state.fps + ' FPS';
+  }
+
+  ctx.clearRect(0, 0, w, h);
+
+  if (!results.poseLandmarks) {
+    // No body detected
+    setPostureUI('unknown', 0);
+    drawHUD(ctx, w, h, 'unknown', 0);
+
+    ctx.fillStyle = 'rgba(255,184,0,0.7)';
+    ctx.font = '13px Space Mono, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('ไม่พบร่างกาย — กรุณาให้กล้องเห็นร่างกายอย่างชัดเจน', w/2, h/2);
+    return;
+  }
+
+  lastLandmarks = results.poseLandmarks;
+
+  // Classify
+  const { posture, confidence } = smoothedClassify(results.poseLandmarks);
+  state.confidence = confidence;
+
+  // Handle posture change
+  if (posture !== state.currentPosture && confidence > 0.5) {
+    // Save time in old posture
+    if (state.postureStart) {
+      const elapsed = Math.floor((Date.now() - state.postureStart) / 1000);
+      state.postureSecs[state.currentPosture] = (state.postureSecs[state.currentPosture] || 0) + elapsed;
+    }
+    state.currentPosture = posture;
+    state.postureStart = Date.now();
+  }
+
+  // Draw
+  drawHUD(ctx, w, h, posture, confidence);
+  drawSkeleton(ctx, results.poseLandmarks, w, h);
+
+  // Update UI
+  setPostureUI(posture, confidence);
+}
+
+// ============================================================
+// UI UPDATES
+// ============================================================
+function setPostureUI(posture, confidence) {
+  const cfg = POSTURE_CFG[posture] || POSTURE_CFG.unknown;
+
+  // Badge
+  document.getElementById('badgeText').textContent = cfg.label;
+  document.getElementById('postureDot').style.background = cfg.color;
+
+  // Confidence bar
+  const pct = Math.round(confidence * 100);
+  document.getElementById('confFill').style.width = pct + '%';
+  document.getElementById('confPct').textContent = pct + '%';
+
+  // HUD
+  document.getElementById('hudConf').textContent = 'CONF: ' + pct + '%';
+  document.getElementById('hudDate').textContent = new Date().toLocaleTimeString('th-TH');
+
+  // Big posture display
+  document.getElementById('postureIconBig').textContent = cfg.icon;
+  document.getElementById('postureNameBig').textContent = cfg.label;
+  document.getElementById('postureNameBig').style.color = cfg.color;
+
+  const riskTexts = { 0: 'ความเสี่ยงกรนต่ำ ✓', 1: 'ความเสี่ยงกรนปานกลาง', 2: 'ความเสี่ยงกรนสูง ⚠', '-1': '—' };
+  document.getElementById('postureRiskText').textContent = riskTexts[cfg.risk] || '—';
+  document.getElementById('postureRiskText').style.color = cfg.riskColor;
+
+  // Risk needle
+  document.getElementById('riskNeedle').style.left = cfg.riskNeedle;
+  const riskLabels = { 0: 'ต่ำ', 1: 'ปานกลาง', 2: 'สูง', '-1': '—' };
+  document.getElementById('riskPctLabel').textContent = riskLabels[cfg.risk] || '—';
+  document.getElementById('riskPctLabel').style.color = cfg.riskColor;
+}
+
+function onTick() {
+  state.totalSeconds++;
+
+  // Current posture timer
+  const elapsed = state.postureStart ? Math.floor((Date.now() - state.postureStart) / 1000) : 0;
+  const h = Math.floor(elapsed / 3600);
+  const m = Math.floor((elapsed % 3600) / 60);
+  const s = elapsed % 60;
+  document.getElementById('timerDisplay').textContent =
+    String(h).padStart(2,'0') + ':' + String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+  document.getElementById('hudTimer2').textContent = String(h).padStart(2,'0') + ':' + String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
+
+  // Breakdown bars (every 5s)
+  if (state.totalSeconds % 5 === 0) {
+    const snap = { ...state.postureSecs };
+    const cur = state.postureStart ? Math.floor((Date.now() - state.postureStart) / 1000) : 0;
+    snap[state.currentPosture] = (snap[state.currentPosture] || 0) + cur;
+    const total = Object.values(snap).reduce((a, b) => a + b, 0) || 1;
+
+    ['back','right','left','prone','unknown'].forEach(k => {
+      const pct = Math.round((snap[k] || 0) / total * 100);
+      document.getElementById('bar-' + k).style.width = pct + '%';
+      document.getElementById('bpct-' + k).textContent = pct + '%';
+    });
+
+    // Summary
+    const mins = Math.round(state.totalSeconds / 60);
+    document.getElementById('mmTotal').textContent = mins < 60 ? mins + 'm' : Math.floor(mins/60) + 'h ' + (mins%60) + 'm';
+    const goodPct = Math.round(((snap.right || 0) + (snap.left || 0)) / total * 100);
+    document.getElementById('mmGood').textContent = goodPct + '%';
+  }
+}
+
+function stopCamera() {
+  if (!state.isRunning) return;
+
+  // Flush last posture
+  if (state.postureStart) {
+    const e = Math.floor((Date.now() - state.postureStart) / 1000);
+    state.postureSecs[state.currentPosture] = (state.postureSecs[state.currentPosture] || 0) + e;
+  }
+
+  // Build log entries per posture
+  const sessionDate = new Date(state.sessionStart);
+  const dateStr = sessionDate.toLocaleDateString('th-TH');
+  const timeStr = sessionDate.toLocaleTimeString('th-TH', {hour:'2-digit', minute:'2-digit'});
+
+  Object.entries(state.postureSecs).forEach(([k, secs]) => {
+    if (secs > 5 && k !== 'unknown') {
+      state.log.unshift({
+        id: Date.now() + '_' + k,
+        date: dateStr,
+        time: timeStr,
+        posture: k,
+        seconds: secs,
+        riskLevel: POSTURE_CFG[k].risk
+      });
+    }
+  });
+
+  saveData();
+  renderLog();
+
+  // Stop everything
+  clearInterval(state.timerInterval);
+  cancelAnimationFrame(animFrame);
+
+  if (cameraStream) {
+    cameraStream.getTracks().forEach(t => t.stop());
+    cameraStream = null;
+  }
+
+  state.isRunning = false;
+  state.isPaused = false;
+  state.totalSeconds = 0;
+  state.postureSecs = { back: 0, right: 0, left: 0, prone: 0, unknown: 0 };
+  state.currentPosture = 'unknown';
+  state.postureStart = null;
+  recentClassifications = [];
+
+  document.getElementById('statusPill').textContent = '● STANDBY';
+  document.getElementById('statusPill').className = 'status-pill';
+  document.getElementById('timerDisplay').textContent = '00:00:00';
+
+  // Show start screen again
+  document.getElementById('startScreen').style.display = 'flex';
+  document.getElementById('hudTL').style.display = 'none';
+  document.getElementById('hudTR').style.display = 'none';
+  document.getElementById('hudBB').style.display = 'none';
+  document.getElementById('btnStop').style.display = 'none';
+  document.getElementById('btnPause').style.display = 'none';
+  document.getElementById('btnOpenCam').disabled = false;
+  document.getElementById('loadingBar').style.display = 'none';
+
+  const overlay = document.getElementById('overlay');
+  const ctx = overlay.getContext('2d');
+  ctx.clearRect(0, 0, overlay.width, overlay.height);
+
+  setPostureUI('unknown', 0);
+}
+
+function togglePause() {
+  state.isPaused = !state.isPaused;
+  document.getElementById('btnPause').textContent = state.isPaused ? '▶ ต่อการบันทึก' : '⏸ หยุดชั่วคราว';
+  document.getElementById('statusPill').textContent = state.isPaused ? '● PAUSED' : '● LIVE';
+  document.getElementById('statusPill').className = state.isPaused ? 'status-pill' : 'status-pill live';
+}
+
+// ============================================================
+// LOG
+// ============================================================
+function renderLog() {
+  const el = document.getElementById('logEntries');
+  document.getElementById('logCount').textContent = state.log.length + ' รายการ';
+
+  if (state.log.length === 0) {
+    el.innerHTML = '<div class="empty-log"><div class="ei">🌙</div>ยังไม่มีข้อมูล</div>';
+    return;
+  }
+
+  const riskClass = ['risk-low','risk-mid','risk-high'];
+  const riskColors = ['#00e5a0','#ffb800','#ff4d6a'];
+  const riskBg = ['rgba(0,229,160,0.1)','rgba(255,184,0,0.1)','rgba(255,77,106,0.1)'];
+  const riskText = ['ต่ำ','ปาน','สูง'];
+
+  el.innerHTML = state.log.slice(0, 60).map(entry => {
+    const cfg = POSTURE_CFG[entry.posture] || POSTURE_CFG.unknown;
+    const mins = Math.round(entry.seconds / 60);
+    const dur = mins < 60 ? mins + 'น.' : Math.floor(mins/60) + 'ชม. ' + (mins%60) + 'น.';
+    const rc = riskColors[entry.riskLevel] || '#3d5a7a';
+    const rb = riskBg[entry.riskLevel] || 'rgba(61,90,122,0.1)';
+    return `
+      <div class="log-entry">
+        <div class="log-time">${entry.date}<br>${entry.time}</div>
+        <div class="log-posture" style="color:${cfg.color}">${cfg.icon} ${cfg.label}</div>
+        <div class="log-dur">${dur}</div>
+        <div class="log-risk-badge" style="color:${rc}; background:${rb}">${riskText[entry.riskLevel] || '?'}</div>
+      </div>`;
+  }).join('');
+}
+
+// ============================================================
+// EXPORT
+// ============================================================
+function exportCSV() {
+  const rows = [['วันที่','เวลา','ท่านอน','วินาที','นาที','ความเสี่ยง']];
+  state.log.forEach(e => {
+    rows.push([e.date, e.time, POSTURE_CFG[e.posture]?.label || e.posture,
+      e.seconds, Math.round(e.seconds/60), ['ต่ำ','ปาน','สูง'][e.riskLevel]||'']);
+  });
+  dl('sleep_posture_cam.csv', rows.map(r=>r.join(',')).join('\n'), 'text/csv');
+}
+
+function exportJSON() {
+  dl('sleep_posture_cam.json', JSON.stringify({
+    exported: new Date().toISOString(),
+    entries: state.log.map(e => ({
+      ...e,
+      postureName: POSTURE_CFG[e.posture]?.label,
+      minutes: Math.round(e.seconds/60),
+      snoreRisk: ['low','medium','high'][e.riskLevel]
+    }))
+  }, null, 2), 'application/json');
+}
+
+function dl(name, content, type) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([content], {type}));
+  a.download = name; a.click();
+}
+
+function clearAll() {
+  if (!confirm('ล้างข้อมูลประวัติทั้งหมด?')) return;
+  state.log = [];
+  localStorage.removeItem(STORAGE_KEY);
+  renderLog();
+}
+
+// ============================================================
+// INIT
+// ============================================================
+loadData();
+renderLog();
+</script>
+</body>
+</html>
